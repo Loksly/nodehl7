@@ -27,9 +27,9 @@ interface HL7ParserOptions {
 	fileEncoding?: string;
 }
 
-interface Equivalence {
-	key: RegExp;
-	value: string;
+interface Equivalences {
+	pattern: RegExp;
+	values: Record<string, string>;
 }
 
 const shallowClone = function<T>(obj: T): T {
@@ -193,11 +193,8 @@ function getDelimiters(mshsegment: string): Delimiters | null {
 	};
 }
 
-const escapeChars = function(text: string, equivalences: Equivalence[]): string {
-	for (const e in equivalences){
-		text = text.replace(equivalences[e].key, equivalences[e].value);
-	}
-	return text;
+const escapeChars = function(text: string, equivalences: Equivalences): string {
+	return text.replace(equivalences.pattern, (_match, code: string) => equivalences.values[code]);
 };
 
 function validSegmentType(segmentname: string, ID: string, logger: HL7Logger): boolean {
@@ -297,36 +294,20 @@ class hl7Parser extends EventEmitter {
 				return;
 			}
 			//@TODO: http://docs.intersystems.com/ens20131/csp/docbook/DocBook.UI.Page.cls?KEY=EHL72_escape_sequences
-			const equivalences: Equivalence[] = [
-				{
-					key: new RegExp(escapeRegExp(delimiters.escapeChar + 'F' + delimiters.escapeChar), 'g'),
-					value: delimiters.subComposite // |
-				},
-				{
-					key: new RegExp(escapeRegExp(delimiters.escapeChar + 'S' + delimiters.escapeChar), 'g'),
-					value: delimiters.composite // |
-				},
-				{
-					key: new RegExp(escapeRegExp(delimiters.escapeChar + 'R' + delimiters.escapeChar), 'g'),
-					value: delimiters.repetitions // ~
-				},
-				{
-					key: new RegExp(escapeRegExp(delimiters.escapeChar + 'E' + delimiters.escapeChar), 'g'),
-					value: delimiters.escapeChar // \
-				},
-				{
-					key: new RegExp(escapeRegExp(delimiters.escapeChar + 'T' + delimiters.escapeChar), 'g'),
-					value: delimiters.subComponent // &
-				},
-				{
-					key: new RegExp(escapeRegExp(delimiters.escapeChar + 'X000d' + delimiters.escapeChar), 'g'),
-					value: '\r'
-				},
-				{
-					key: new RegExp(escapeRegExp(delimiters.escapeChar + 'X0d' + delimiters.escapeChar), 'g'),
-					value: '\r'
+			const escapeChar = escapeRegExp(delimiters.escapeChar);
+			// All sequences are replaced in one pass, so a decoded escape character can't start another sequence
+			const equivalences: Equivalences = {
+				pattern: new RegExp(escapeChar + '(F|S|R|E|T|X000d|X0d)' + escapeChar, 'g'),
+				values: {
+					F: delimiters.composite, // |
+					S: delimiters.subComposite, // ^
+					R: delimiters.repetitions, // ~
+					E: delimiters.escapeChar, // \
+					T: delimiters.subComponent, // &
+					X000d: '\r',
+					X0d: '\r'
 				}
-			];
+			};
 
 
 			let previousTypeOfSegment = '', previousparts: (string | string[])[] = [], previousorder = -1;
