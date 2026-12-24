@@ -189,6 +189,8 @@ class MLLPClient extends events_1.EventEmitter {
         this._socket = null;
         this._connected = false;
         this._tlsOptions = options && options.tls ? options.tls : undefined;
+        this._queue = [];
+        this._sending = false;
     }
     _connect() {
         return new Promise((resolve, reject) => {
@@ -218,42 +220,73 @@ class MLLPClient extends events_1.EventEmitter {
             socket.on('close', () => {
                 this._connected = false;
                 this._socket = null;
+                reject(new Error('Connection closed'));
             });
             this._socket = socket;
         });
     }
     /**
      * Send an HL7 message and wait for the server's response.
+     * Messages are sent one after another, each after the response to the previous one.
      * @param data - The HL7 message string or Buffer to send.
      * @returns A Promise that resolves with the response Buffer.
      */
     send(data) {
         return new Promise((resolve, reject) => {
+            this._queue.push({ data, resolve, reject });
+            if (!this._sending) {
+                this._sendNext();
+            }
+        });
+    }
+    _sendNext() {
+        const next = this._queue.shift();
+        this._sending = next !== undefined;
+        if (next) {
+            this._sendMessage(next.data)
+                .then(next.resolve, next.reject)
+                .then(() => this._sendNext());
+        }
+    }
+    _sendMessage(data) {
+        return new Promise((resolve, reject) => {
             this._connect().then((socket) => {
                 let buffer = Buffer.alloc(0);
+                const removeListeners = () => {
+                    socket.removeListener('data', onData);
+                    socket.removeListener('error', onError);
+                    socket.removeListener('close', onClose);
+                };
                 const onData = (chunk) => {
                     buffer = Buffer.concat([buffer, chunk]);
                     const { messages } = unwrap(buffer);
                     if (messages.length > 0) {
-                        socket.removeListener('data', onData);
-                        socket.removeListener('error', onError);
+                        removeListeners();
                         resolve(messages[0]);
                     }
                 };
                 const onError = (err) => {
-                    socket.removeListener('data', onData);
+                    removeListeners();
                     reject(err);
+                };
+                const onClose = () => {
+                    removeListeners();
+                    reject(new Error('Connection closed before the response was received'));
                 };
                 socket.on('data', onData);
                 socket.on('error', onError);
+                socket.on('close', onClose);
                 socket.write(wrap(data));
             }).catch(reject);
         });
     }
     /**
-     * Close the client connection.
+     * Close the client connection. Messages without a response are rejected.
      */
     close() {
+        for (const pending of this._queue.splice(0)) {
+            pending.reject(new Error('Connection closed'));
+        }
         if (this._socket) {
             this._socket.destroy();
             this._socket = null;

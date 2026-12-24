@@ -77,16 +77,21 @@ declare class MLLPClient extends EventEmitter {
     private _socket;
     private _connected;
     private _tlsOptions;
+    private _queue;
+    private _sending;
     constructor(host: string, port: number, options?: MLLPClientOptions);
     private _connect;
     /**
      * Send an HL7 message and wait for the server's response.
+     * Messages are sent one after another, each after the response to the previous one.
      * @param data - The HL7 message string or Buffer to send.
      * @returns A Promise that resolves with the response Buffer.
      */
     send(data: string | Buffer): Promise<Buffer>;
+    private _sendNext;
+    private _sendMessage;
     /**
-     * Close the client connection.
+     * Close the client connection. Messages without a response are rejected.
      */
     close(): void;
 }

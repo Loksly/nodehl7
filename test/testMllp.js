@@ -236,6 +236,61 @@
 			});
 		});
 
+		describe('MLLP Client with several messages', function () {
+			function withServer(handler, test) {
+				return new Promise(function (resolve, reject) {
+					var server = new MLLPServer(handler);
+					server.listen(0, '127.0.0.1', function () {
+						var client = new MLLPClient('127.0.0.1', server.address().port);
+						test(client).then(resolve, reject).then(function () {
+							client.close();
+							server.close();
+						});
+					});
+				});
+			}
+
+			it('should return the response of each message', function () {
+				return withServer(function (message, reply) {
+					setTimeout(function () { reply('ACK ' + message); }, 5);
+				}, async function (client) {
+					var first = await Promise.all(['A', 'B', 'C'].map(function (m) { return client.send(m); }));
+					expect(first.map(String)).to.deep.equal(['ACK A', 'ACK B', 'ACK C']);
+					var second = await Promise.all(['D', 'E'].map(function (m) { return client.send(m); }));
+					expect(second.map(String)).to.deep.equal(['ACK D', 'ACK E']);
+				});
+			});
+
+			it('should reject messages without a response when the client is closed', function () {
+				return withServer(function () {}, async function (client) {
+					var results = Promise.allSettled([client.send('A'), client.send('B')]);
+					setTimeout(function () { client.close(); }, 50);
+					expect((await results).map(function (r) { return r.status; })).to.deep.equal(['rejected', 'rejected']);
+				});
+			});
+
+			it('should send the next message after the server closed the connection', function () {
+				var server = net.createServer(function (socket) {
+					socket.once('data', function (data) {
+						var message = mllpUnwrap(data).messages[0].toString();
+						if (message === 'A') {
+							socket.end();
+						} else {
+							socket.write(mllpWrap('ACK ' + message));
+						}
+					});
+				});
+				return new Promise(function (resolve) { server.listen(0, '127.0.0.1', resolve); }).then(async function () {
+					var client = new MLLPClient('127.0.0.1', server.address().port);
+					var results = await Promise.allSettled([client.send('A'), client.send('B')]);
+					client.close();
+					server.close();
+					expect(results[0].status).to.equal('rejected');
+					expect(String(results[1].value)).to.equal('ACK B');
+				});
+			});
+		});
+
 		describe('MLLP TLS Server and Client Tests', function () {
 			var tlsCerts;
 
