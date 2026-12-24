@@ -274,4 +274,33 @@ describe('Edge cases and additional tests', function() {
 			}
 		});
 	});
+
+	describe('Escape sequences', function() {
+		const parseNote = async function(text, encodingCharacters = '^~\\&'){
+			const parser = new Hl7Parser({ logger: { error: () => {} } });
+			const message = await parser.parse(`MSH|${encodingCharacters}|APP|FAC|||20240101||ORU^R01|1|P|2.5\rNTE|1||${text}`, 'escape');
+			return message.getSegmentAt(1).parts[2];
+		};
+
+		it('should decode the delimiters', async function() {
+			expect(await parseNote('a\\F\\b')).to.equal('a|b');
+			expect(await parseNote('a\\S\\b')).to.equal('a^b');
+			expect(await parseNote('a\\R\\b')).to.equal('a~b');
+			expect(await parseNote('a\\E\\b')).to.equal('a\\b');
+			expect(await parseNote('a\\T\\b')).to.equal('a&b');
+		});
+
+		it('should decode carriage returns', async function() {
+			expect(await parseNote('a\\X000d\\b\\X0d\\c')).to.equal('a\rb\rc');
+		});
+
+		it('should not decode a sequence twice', async function() {
+			expect(await parseNote('a\\E\\T\\E\\b')).to.equal('a\\T\\b');
+		});
+
+		it('should use the escape character of the message', async function() {
+			expect(await parseNote('a$S$b$E$c', '^~$&')).to.equal('a^b$c');
+			expect(await parseNote('a\\F\\b', '^~$&')).to.equal('a\\F\\b');
+		});
+	});
 });
